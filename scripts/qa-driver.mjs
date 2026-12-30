@@ -132,6 +132,30 @@ function stabilizePage(browseBin) {
   ]);
 }
 
+// Network lines look like: GET http://host/fonts/puhuiti-400.woff2 -> 200
+// The status is the token after '->', never digits inside the URL/filename
+// (font weights such as 400/500 previously matched the whole-line regex).
+export function httpStatusFromNetworkLine(line) {
+  const text = String(line);
+  const arrow = text.match(/->\s*(\d{3})\b/);
+  if (arrow) return Number(arrow[1]);
+  // Fallback for lines without '-> <status>': strip URLs, paths and
+  // filenames first so digits in them cannot be read as a status.
+  const stripped = text
+    .replace(/https?:\/\/\S+/gi, ' ')
+    .replace(/\S*\/\S*/g, ' ')
+    .replace(/\S+\.[a-z0-9]+(?:\?\S*)?/gi, ' ');
+  const match = stripped.match(/\b([1-5]\d{2})\b/);
+  return match ? Number(match[1]) : null;
+}
+
+export function filterHttpErrorLines(lines) {
+  return lines.filter((line) => {
+    const status = httpStatusFromNetworkLine(line);
+    return status !== null && status >= 400 && status < 600;
+  });
+}
+
 function runLayer1Probes(browseBin) {
   const t0 = Date.now();
   const srcProbe = path.join(__dirname, 'dom-probes.js');
@@ -162,12 +186,12 @@ function runLayer1Probes(browseBin) {
 
   const netRes = runBrowse(browseBin, ['network']);
   const netText = netRes.ok ? stripUntrustedEnvelope(netRes.stdout) : '';
-  const httpErrors = netText
-    ? netText
+  const httpErrors = filterHttpErrorLines(
+    netText ? netText
         .split('\n')
         .map((l) => l.trim())
-        .filter((l) => /\b[45]\d{2}\b/.test(l))
-    : [];
+
+    : []);
 
   return {
     probe_ms: Date.now() - t0,
@@ -866,7 +890,10 @@ function main() {
   }
 }
 
-try {
+// Only run the CLI when executed directly, not when imported by tests.
+const isMainModule =
+  process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1]);
+if (isMainModule) try {
   main();
 } catch (err) {
   console.error(`[gstack-ui-qa] ${err.message}`);
