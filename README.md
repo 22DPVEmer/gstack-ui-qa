@@ -131,6 +131,14 @@ Mirror the multi-host adapter layout used in [`smart-microbreak`](https://github
 - [ ] **Pi adapter** — `adapters/pi/gstack-ui-qa.ts` extension exposing the driver workflow cleanly.
 - [ ] **Host-agnostic token card in `scripts/report-builder.mjs`** — Replace the AGY-only backfill hint with a neutral message when no host token parser ran yet.
 
+### P1 — Figma Design-vs-Build QA
+
+Keep `scripts/` zero-dependency and treat Figma as an optional design baseline input (`FIGMA_TOKEN` env only; downloaded assets stay in gitignored `data/runs/<run_id>/figma/`):
+
+- [ ] [#13](https://github.com/UnknownObject777/gstack-ui-qa/issues/13) **Design-spec ingestion layer (`scripts/figma-fetch.mjs`)** — Normalize local PNG/JSON, Figma REST API (`GET /v1/files/:key/nodes` & `/v1/images/:key`), or host Figma MCP output into `design-spec.json` + `reference.png`.
+- [ ] [#14](https://github.com/UnknownObject777/gstack-ui-qa/issues/14) **Deterministic DOM vs. Figma style diff (`scripts/figma-diff.mjs`)** — Compare computed typography, color/contrast, radius, padding/gap, and box geometry with configurable tolerances before calling vision models.
+- [ ] [#15](https://github.com/UnknownObject777/gstack-ui-qa/issues/15) **Visual comparison view in `scripts/report-builder.mjs`** — Offline side-by-side, swipe slider, and onion-skin opacity overlay when a step or finding includes a Figma reference image.
+
 ### P2 — Nice to Have
 
 - [ ] Zero-dependency Node test suite (`node --test`) for `qa-driver.mjs` arg parsing, probe filtering, HTTP status parsing, and `report-builder.mjs` output escaping.
