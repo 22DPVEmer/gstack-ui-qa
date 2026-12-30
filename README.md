@@ -102,7 +102,7 @@ All items below were observed directly during dogfooding. Each one is self-conta
   - *Fix*: Parse the HTTP status column specifically (or ignore URL/filename substrings) so only actual 4xx/5xx responses increment `http_error_count`.
   - *Check*: Unit test covering `200` font URLs containing `400`/`500` alongside real `404`/`500`/`502` lines.
 
-- [ ] **Fix `@eN` ref desync on `hybrid` + `--annotate`**
+- [x] **Fix `@eN` ref desync on `hybrid` + `--annotate`** *(fixed in [#17](https://github.com/UnknownObject777/gstack-ui-qa/pull/17), closes #2)*
   - *Bug*: `qa-driver.mjs` calls `browse snapshot -i -c` (text) followed by `browse snapshot -i -a -o ...` (annotated image, without `-c`). The second call rewrites the daemon's `@eN` map, so clicking a ref from the text snapshot fails (`Ref @e20 not found`) or points to the wrong element.
   - *Fix*: Either capture once with unified flags, remap cleanly, or preserve the snapshot ref contract between text and annotated PNG.
   - *Check*: Automated check verifying text-snapshot ref IDs match the annotated call and remain clickable.
@@ -112,7 +112,7 @@ All items below were observed directly during dogfooding. Each one is self-conta
   - *Spec*: `node scripts/qa-driver.mjs annotate --run <id> --boxes '<json>'` (each box: `selector`, `label`, optional `color`), temporarily forces `scroll-behavior: auto !important`, optionally pauses `rAF`, scrolls target into view, injects fixed red boxes + badges, captures viewport PNG, removes overlays cleanly, and prints the saved PNG path.
   - *Check*: Local static HTML test fixture confirming clean DOM restoration after capture and accurate bounding-box placement under `scroll-behavior: smooth`.
 
-- [ ] **Skip visually hidden accessibility-only nodes in `scripts/dom-probes.js`**
+- [x] **Skip visually hidden accessibility-only nodes in `scripts/dom-probes.js`** *(fixed in [#16](https://github.com/UnknownObject777/gstack-ui-qa/pull/16), closes #4)*
   - *Bug*: `.sr-only` / `*-sr-only` 1×1px clipped elements are flagged under `textClippings`.
   - *Fix*: Skip elements matching standard sr-only geometry (`width <= 2 && height <= 2 && overflow === 'hidden'` with `clip`/`clip-path` or `position: absolute`).
   - *Check*: Fixture with both a real clipped button and a `.sr-only` label reports only the real defect.
