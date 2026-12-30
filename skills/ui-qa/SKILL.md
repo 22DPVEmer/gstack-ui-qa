@@ -28,6 +28,8 @@ Never load bulk QA screenshots directly into the main coding conversation. Alway
 - `Role`: `"UI QA Auditor (<arm>)"`
 - `Prompt`: Include target URL (`http://localhost:...`), desired `arm` (`hybrid` default, or `dom_only` / `vision_only`), `resolution` (`medium` default, or `low` / `high`), test flows/locales/viewports, and the current workspace path (`--project-dir`) so `git_commit` is recorded.
 
+For long pages, lazy-loaded sections, or a `100vh` scroll panel, ask the auditor to use `--annotate viewport` on each settled view in `hybrid` or `vision_only`. Scroll the page or the panel between captures. Bare `--annotate` on a screenshot step uses the full-page `browse snapshot -i -a`. On tall pages its labels can shrink, and off-screen labels can appear over blank areas where content was clipped or has not loaded.
+
 When the subagent finishes, its `Stop` hook automatically joins exact `input_tokens`, `cache_read_tokens`, `output_tokens`, `cache_hit_rate`, and post-image turn latency ratio from `transcript.jsonl` into `telemetry.jsonl` and refreshes `report.html`.
 
 ## Workflow 2: Paired A/B Comparison (`dom_only` vs `vision_only` vs `hybrid`)

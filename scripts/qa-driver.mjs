@@ -226,16 +226,88 @@ function captureSnapshot(browseBin, measureRaw = false, capturePruned = () => ru
   };
 }
 
-function captureScreenshot(browseBin, runId, stepIdx, { annotated = false, fullPage = false, compact = false } = {}) {
+// Runs in the page. Browse uses viewport-relative bounding boxes but renders
+// them as absolute body children for a full-page screenshot, then removes them.
+// Retain the actual labels from that snapshot, without guessing a DOM/ref map.
+export function collectViewportLabels(key) {
+  const layer = document.createElement('div');
+  layer.setAttribute('aria-hidden', 'true');
+  layer.style.cssText = 'position:fixed;inset:0;overflow:hidden;pointer-events:none;z-index:2147483647';
+  const observer = new MutationObserver(records => {
+    for (const record of records) {
+      for (const box of record.addedNodes) {
+        if (!box.matches?.('div.__browse_annotation__') || !/^@[ec]\d+$/.test(box.textContent)) continue;
+        layer.appendChild(box);
+      }
+    }
+  });
+  observer.observe(document.body, { childList: true });
+  function clear() {
+    observer.disconnect();
+    layer.remove();
+    clearTimeout(timer);
+    delete window[key];
+  }
+  const timer = setTimeout(clear, 60000);
+  window[key] = {
+    clear,
+    show() {
+      observer.disconnect();
+      if (!layer.childElementCount) return false;
+      // Filter the detached layer first. A badge sits above its box and can
+      // peek into view even when its control is entirely below the fold.
+      for (const box of Array.from(layer.children)) {
+        const { top, left, height, width } = box.style;
+        const x = parseFloat(left), y = parseFloat(top);
+        if (y >= innerHeight || y + parseFloat(height) <= 0 || x >= innerWidth || x + parseFloat(width) <= 0) {
+          box.remove();
+        } else {
+          box.style.boxSizing = 'border-box';
+          if (y < 14 && box.firstElementChild) box.firstElementChild.style.top = -y + 'px';
+        }
+      }
+      document.body.appendChild(layer);
+      return true;
+    },
+  };
+}
+
+function captureViewportAnnotation(browseBin, snapshotArgs, source, output) {
+  const key = JSON.stringify('__qa_labels_' + crypto.randomUUID());
+  try {
+    const setup = runBrowse(browseBin, ['js', `(${collectViewportLabels})(${key})`]);
+    if (!setup.ok) return setup;
+    const snapshot = runBrowse(browseBin, [...snapshotArgs, '-o', source]);
+    if (!snapshot.ok) return snapshot;
+    const shown = runBrowse(browseBin, ['js', `window[${key}]?.show()`]);
+    // Keep the compact text and ref map even if the image cannot be captured.
+    // Never pass off the full-page intermediate or a failed write as a viewport.
+    if (shown.ok && shown.stdout === 'true') {
+      const shot = runBrowse(browseBin, ['screenshot', '--viewport', output]);
+      if (!shot.ok) fs.rmSync(output, { force: true });
+    }
+    return snapshot;
+  } finally {
+    runBrowse(browseBin, ['js', `window[${key}]?.clear()`]);
+    fs.rmSync(source, { force: true });
+  }
+}
+
+function captureScreenshot(browseBin, runId, stepIdx, { annotated = false, fullPage = false, compact = false, viewportLabels = false } = {}) {
   const fileName = annotated ? `step-${String(stepIdx).padStart(2, '0')}-annotated.png` : `step-${String(stepIdx).padStart(2, '0')}.png`;
-  const tmpOut = path.join(TMP_ROOT, runId, fileName);
+  const tmpOut = path.join(TMP_ROOT, runId, viewportLabels ? `${crypto.randomUUID()}.png` : fileName);
+  const snapshotPath = viewportLabels ? tmpOut + '.source.png' : tmpOut;
   const finalOut = path.join(DATA_DIR, 'runs', runId, fileName);
 
+  const start = Date.now();
   let res;
   if (annotated) {
     // Hybrid callers need one compact snapshot for both the text and labels.
     // Vision-only callers still use the existing annotated screenshot path.
-    res = runBrowse(browseBin, ['snapshot', '-i', ...(compact ? ['-c'] : []), '-a', '-o', tmpOut]);
+    const args = ['snapshot', '-i', ...(compact ? ['-c'] : []), '-a'];
+    res = viewportLabels
+      ? captureViewportAnnotation(browseBin, args, snapshotPath, tmpOut)
+      : runBrowse(browseBin, [...args, '-o', tmpOut]);
   } else {
     const shotArgs = fullPage ? ['screenshot', tmpOut] : ['screenshot', '--viewport', tmpOut];
     res = runBrowse(browseBin, shotArgs);
@@ -259,7 +331,7 @@ function captureScreenshot(browseBin, runId, stepIdx, { annotated = false, fullP
   let annotationWarning = '';
   if (annotated && compact) {
     snapshotText = stripUntrustedEnvelope(res.stdout);
-    const marker = '\n\n[annotated screenshot: ' + tmpOut + ']';
+    const marker = '\n\n[annotated screenshot: ' + snapshotPath + ']';
     const index = snapshotText.lastIndexOf(marker);
     if (index >= 0) {
       const suffix = snapshotText.slice(index + marker.length).trim();
@@ -277,11 +349,26 @@ function captureScreenshot(browseBin, runId, stepIdx, { annotated = false, fullP
     annotation_warning: annotationWarning,
     path: savedPath,
     bytes,
-    annotated,
-    ms: res.ms,
+    annotated: annotated && Boolean(savedPath),
+    ms: Date.now() - start,
     raw_stdout: res.stdout,
     error: res.ok ? null : res.stderr,
   };
+}
+
+function captureCombined(browseBin, runId, stepIdx, measureRaw, viewportLabels) {
+  let shot;
+  const snap = captureSnapshot(browseBin, measureRaw, () => {
+    // One snapshot builds the text, annotation labels and active ref map.
+    shot = captureScreenshot(browseBin, runId, stepIdx, { annotated: true, compact: true, viewportLabels });
+    if (!shot.command_ok) {
+      shot = null;
+      return runBrowse(browseBin, ['snapshot', '-i', '-c']);
+    }
+    // The shared invocation's elapsed time is already counted in shot.ms.
+    return { ok: true, stdout: shot.snapshot_text, ms: 0 };
+  });
+  return { snap, shot };
 }
 
 function parseCliArgs(argv) {
@@ -397,7 +484,9 @@ function cmdStart(flags) {
     } else if (arm === 'vision_only') {
       // Measure hidden AXTree size for A/B comparison, but never expose AXTree text to vision_only agent!
       snap = captureSnapshot(browseBin, true);
-      shot = captureScreenshot(browseBin, runId, 0, { annotated: true, fullPage: Boolean(flags['full-page']) });
+      shot = captureScreenshot(browseBin, runId, 0, { annotated: true, viewportLabels: flags.annotate === 'viewport' });
+    } else if (flags.annotate === 'viewport') {
+      ({ snap, shot } = captureCombined(browseBin, runId, 0, true, true));
     } else {
       // hybrid: pruned AXTree + initial settled screenshot
       snap = captureSnapshot(browseBin, true);
@@ -467,6 +556,7 @@ function cmdStart(flags) {
     out.screenshot_path = shot.path;
     out.screenshot_bytes = shot.bytes;
     out.screenshot_annotated = shot.annotated;
+    if (shot.annotation_warning) out.screenshot_warning = shot.annotation_warning;
     out.read_file_hint = `Use read_file with Path="${shot.path}" and ImageOptions={"MediaResolution":"${resolution}"}`;
   }
 
@@ -550,23 +640,14 @@ function cmdStep(flags, multiArgs, positional) {
 
   const probe = flags['no-probe'] ? null : runLayer1Probes(browseBin);
   const fullPage = Boolean(flags['full-page']);
+  const viewportLabels = flags.annotate === 'viewport';
   let shot = null;
-  const combined = wantSnap && wantShot && annotated;
-  const snap = wantSnap ? captureSnapshot(browseBin, Boolean(flags['measure-raw']), combined ? () => {
-    // One invocation builds the text, annotation labels and active ref map.
-    // Two snapshots can disagree even with the same flags on a changing page.
-    shot = captureScreenshot(browseBin, runId, stepIdx, { annotated: true, fullPage, compact: true });
-    if (!shot.command_ok) {
-      // Do not expose a failed image with an uncertain ref map. Refresh the
-      // compact text/ref map alone instead, just as on an unannotated step.
-      shot = null;
-      return runBrowse(browseBin, ['snapshot', '-i', '-c']);
-    }
-    // The shared invocation's elapsed time is already counted in shot.ms.
-    return { ok: true, stdout: shot.snapshot_text, ms: 0 };
-  } : undefined) : null;
-  if (wantShot && !combined) {
-    shot = captureScreenshot(browseBin, runId, stepIdx, { annotated, fullPage });
+  let snap = null;
+  if (wantSnap && wantShot && annotated) {
+    ({ snap, shot } = captureCombined(browseBin, runId, stepIdx, Boolean(flags['measure-raw']), viewportLabels));
+  } else {
+    if (wantSnap) snap = captureSnapshot(browseBin, Boolean(flags['measure-raw']));
+    if (wantShot) shot = captureScreenshot(browseBin, runId, stepIdx, { annotated, fullPage, viewportLabels });
   }
 
   state.step_count = stepIdx + 1;
@@ -903,9 +984,13 @@ function main() {
   const [subcmd, ...rest] = process.argv.slice(2);
   if (!subcmd || subcmd === '--help' || subcmd === '-h') {
     console.log(`Usage: qa-driver.mjs <start|step|probe|finding|finish|label|stats> [options]`);
+    console.log('Use --annotate viewport on start or a screenshot step to label only the visible area.');
     process.exit(0);
   }
   const { flags, positional, multiArgs } = parseCliArgs(rest);
+  if (flags.annotate === 'viewport' && flags['full-page']) {
+    throw new Error('Choose either --annotate viewport or --full-page');
+  }
   switch (subcmd) {
     case 'start':
       cmdStart(flags);
