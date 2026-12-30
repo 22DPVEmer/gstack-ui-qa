@@ -36,3 +36,15 @@ test('fallback without -> strips URLs, paths and filenames before reading status
     ['GET /api/items 500'],
   );
 });
+
+test('real gstack browse Unicode arrow (→) format parses status directly', () => {
+  const lines = [
+    'GET http://127.0.0.1:33427/fonts/puhuiti-400.woff2 → 200 (152ms, 12B)',
+    'GET http://127.0.0.1:33427/fonts/puhuiti-500.woff2 → 200 (152ms, 12B)',
+    'GET http://127.0.0.1:33427/missing-item → 404 (11ms, 19B)',
+    'GET http://127.0.0.1:33427/api/boom → 500 (11ms, 22B)',
+  ];
+  assert.equal(httpStatusFromNetworkLine(lines[0]), 200);
+  assert.equal(httpStatusFromNetworkLine(lines[2]), 404);
+  assert.deepEqual(filterHttpErrorLines(lines), lines.slice(2));
+});

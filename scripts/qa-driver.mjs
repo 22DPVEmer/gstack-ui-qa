@@ -132,12 +132,12 @@ function stabilizePage(browseBin) {
   ]);
 }
 
-// Network lines look like: GET http://host/fonts/puhuiti-400.woff2 -> 200
-// The status is the token after '->', never digits inside the URL/filename
+// Network lines look like: GET http://host/fonts/puhuiti-400.woff2 → 200 (152ms, 12B)
+// The status is the token after '→' / '->', never digits inside the URL/filename
 // (font weights such as 400/500 previously matched the whole-line regex).
 export function httpStatusFromNetworkLine(line) {
   const text = String(line);
-  const arrow = text.match(/->\s*(\d{3})\b/);
+  const arrow = text.match(/(?:->|→)\s*(\d{3})\b/);
   if (arrow) return Number(arrow[1]);
   // Fallback for lines without '-> <status>': strip URLs, paths and
   // filenames first so digits in them cannot be read as a status.
