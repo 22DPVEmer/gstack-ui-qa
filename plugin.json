@@ -1,0 +1,23 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "gstack-ui-qa",
+  "displayName": "GStack UI QA",
+  "version": "0.1.0",
+  "description": "Background headless UI QA plugin built on garrytan/gstack's Playwright daemon with deterministic DOM/i18n probes, Gemini multimodal aesthetic auditing, A/B arm switching (dom_only / vision_only / hybrid), and automatic AGY token-cost telemetry.",
+  "license": "MIT",
+  "keywords": [
+    "ui-qa",
+    "browser",
+    "playwright",
+    "gstack",
+    "i18n",
+    "multimodal",
+    "telemetry",
+    "ab-testing"
+  ],
+  "suggestedPrompts": [
+    "/ui-qa Audit http://localhost:3000 with hybrid arm for functional flows, i18n, and visual layout",
+    "/ui-qa Run paired A/B comparison (dom_only vs vision_only vs hybrid) on http://localhost:3000",
+    "Show gstack-ui-qa telemetry stats comparing DOM tree vs screenshot arms"
+  ]
+}

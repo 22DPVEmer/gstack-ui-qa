@@ -1,0 +1,10 @@
+# Local QA run artifacts, screenshots, and telemetry (never commit user data)
+data/
+
+# Runtime & OS junk
+__pycache__/
+*.py[cod]
+*.log
+.DS_Store
+node_modules/
+tmp/

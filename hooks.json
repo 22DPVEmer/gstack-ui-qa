@@ -1,0 +1,11 @@
+{
+  "gstack-ui-qa-telemetry": {
+    "Stop": [
+      {
+        "type": "command",
+        "command": "python3 ./scripts/sync-tokens-hook.py hook-stop",
+        "timeout": 10
+      }
+    ]
+  }
+}
