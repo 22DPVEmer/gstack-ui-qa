@@ -2,7 +2,7 @@
 /**
  * Self-contained offline HTML report builder for gstack-ui-qa runs.
  * Renders Midscene-inspired timeline, screenshots, Layer-1 probe results,
- * AGY real token/cache/TTFT cost card, and interactive TP/FP dogfood labeling.
+ * Host-neutral token/cache/TTFT cost card, and interactive TP/FP dogfood labeling.
  */
 
 import fs from 'node:fs';
@@ -113,6 +113,7 @@ export function buildReport(dataDir, runId) {
         <div class="metric"><div class="label">Output Tokens</div><div class="val">${fmtInt(latestLlm.output_tokens)}</div></div>
       </div>
       <div class="submeta">
+        Source: <b>${esc(latestLlm.host || latestLlm.source || "Unspecified")}</b> ·
         Turns: <b>${fmtInt(latestLlm.turns)}</b> ·
         Avg Turn: <b>${latestLlm.avg_turn_ms ?? '-'} ms</b> ·
         P95 Turn: <b>${latestLlm.p95_turn_ms ?? '-'} ms</b> ·
@@ -120,7 +121,7 @@ export function buildReport(dataDir, runId) {
         Post/Pre Image Turn Ratio: <b>${latestLlm.ttft_image_ratio ? latestLlm.ttft_image_ratio + 'x' : '-'}</b> ·
         Conv: <code>${esc(latestLlm.conversation_id)}</code>
       </div>`
-    : `<div class="muted">AGY token usage not synced yet. It auto-fills when the QA subagent stops, or run: <code>python3 ${esc(path.join(__dirname, 'sync-tokens-hook.py'))} backfill</code></div>`;
+    : `<div class="muted">Token usage has not been reported by a host parser yet. For supported hosts, optionally backfill with: <code>python3 ${esc(path.join(__dirname, 'sync-tokens-hook.py'))} backfill</code></div>`;
 
   const findingsHtml = findings.length
     ? findings
@@ -253,7 +254,7 @@ export function buildReport(dataDir, runId) {
   </div>
   ${totalRawAxChars ? `<div class="submeta">Raw AXTree Chars measured: <b>${fmtInt(totalRawAxChars)}</b></div>` : ''}
 
-  <h2>AGY Model Token & Latency Ledger</h2>
+  <h2>Model Token & Latency Ledger</h2>
   <div class="card">${llmCardHtml}</div>
 
   <h2>Findings (${findings.length} reported · TP: ${tpCount} · FP: ${fpCount} · Missed FN: ${missedFns.length})</h2>
