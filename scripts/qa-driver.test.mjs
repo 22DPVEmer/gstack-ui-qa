@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-import { filterHttpErrorLines, httpStatusFromNetworkLine } from './qa-driver.mjs';
+import { collectViewportLabels, filterHttpErrorLines, httpStatusFromNetworkLine } from './qa-driver.mjs';
 
 test('font filenames containing 400/500 with a 200 status are not HTTP errors', () => {
   const lines = [
@@ -60,7 +60,7 @@ const fixtureOptions = { skip: process.platform === 'win32' ? 'POSIX executable 
 // Model the browse daemon's ref table: every snapshot replaces it. Older
 // browse versions may produce different -i and -i -c maps, and even with
 // identical flags a second capture can observe a different page.
-function driverFixture(t, arm) {
+function driverFixture(t, arm, ...startArgs) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qa-driver-test-'));
   const browse = path.join(dir, 'browse');
   const callsFile = path.join(dir, 'calls');
@@ -90,8 +90,13 @@ if (args[0] === 'snapshot') {
     console.log('\\n[annotated screenshot: ' + output + ']');
     console.log('[annotated: 1 skipped: @e9]');
   }
+} else if (args[0] === 'js' && args[1].endsWith('?.show()')) {
+  console.log(process.env.NO_LABELS === '1' ? 'false' : 'true');
 } else if (args[0] === 'screenshot') {
-  fs.writeFileSync(args.at(-1), 'plain screenshot');
+  const view = args.includes('--viewport');
+  fs.writeFileSync(args.at(-1), view && fs.existsSync(state)
+    ? 'viewport ' + fs.readFileSync(state, 'utf8') : 'plain screenshot');
+  if (view && process.env.FAIL_VIEWPORT === '1') process.exit(1);
 } else if (args[0] === 'click') {
   if (args[1] !== fs.readFileSync(state, 'utf8')) process.exit(1);
   console.log('Target clicked');
@@ -104,7 +109,7 @@ if (args[0] === 'snapshot') {
     const text = execFileSync(process.execPath, [driver, ...args], { env, encoding: 'utf8' });
     return JSON.parse(text.slice(text.indexOf('{')));
   }
-  const start = invoke('start', '--url', 'http://127.0.0.1/', '--arm', arm, '--run-id', run);
+  const start = invoke('start', '--url', 'http://127.0.0.1/', '--arm', arm, '--run-id', run, ...startArgs);
   function step(...args) { return invoke('step', '--run', run, '--no-probe', ...args); }
   function calls() {
     return fs.readFileSync(callsFile, 'utf8').trim().split('\n').map(JSON.parse);
@@ -162,4 +167,71 @@ test('failed combined annotation restores a plain compact snapshot without expos
   assert.equal(frame.snapshot, '@e1 [button] "Target"');
   assert.equal(frame.screenshot_path, undefined);
   assert.equal(step('--action', 'click', '--arg', '@e1', '--capture', 'none').action_ok, true);
+});
+
+test('viewport annotations keep the compact refs and only return the viewport image', fixtureOptions, (t) => {
+  const { start, step, calls, env } = driverFixture(t, 'hybrid', '--annotate', 'viewport');
+  assert.equal(fs.readFileSync(start.screenshot_path, 'utf8'), 'viewport @e1');
+  assert.equal(start.snapshot, '@e1 [button] "Target"');
+  const previous = calls().length;
+  const frame = step('--action', 'noop', '--capture', 'both', '--annotate', 'viewport');
+  assert.equal(fs.readFileSync(frame.screenshot_path, 'utf8'), 'viewport @e1');
+  assert.equal(frame.snapshot, '@e1 [button] "Target"');
+  assert.equal(frame.screenshot_warning, '[annotated: 1 skipped: @e9]');
+  const capture = calls().slice(previous);
+  assert.equal(capture.filter(([cmd]) => cmd === 'snapshot').length, 1);
+  assert.equal(fs.existsSync(capture.find(([cmd]) => cmd === 'snapshot').at(-1)), false);
+  assert.equal(step('--action', 'click', '--arg', '@e1', '--capture', 'none').action_ok, true);
+  env.NO_LABELS = '1';
+  const empty = step('--action', 'noop', '--capture', 'both', '--annotate', 'viewport');
+  assert.equal(empty.screenshot_path, undefined);
+  assert.equal(empty.snapshot, frame.snapshot);
+  assert.match(calls().at(-1)[1], /clear\(\)$/);
+});
+
+test('viewport annotations respect the arm and discard failed captures', fixtureOptions, (t) => {
+  const dom = driverFixture(t, 'dom_only');
+  dom.step('--action', 'noop', '--capture', 'both', '--annotate', 'viewport');
+  assert.ok(dom.calls().every(args => !args.includes('-a') && args[0] !== 'screenshot'));
+
+  const vision = driverFixture(t, 'vision_only');
+  const frame = vision.step('--action', 'noop', '--capture', 'both', '--annotate', 'viewport');
+  assert.equal(frame.snapshot, undefined);
+  assert.equal(frame.axtree_stats, undefined);
+  assert.equal(fs.readFileSync(frame.screenshot_path, 'utf8'), 'viewport @e2');
+  vision.env.FAIL_VIEWPORT = '1';
+  const failed = vision.step('--action', 'noop', '--capture', 'both', '--annotate', 'viewport');
+  assert.equal(failed.screenshot_path, undefined);
+  assert.equal(vision.calls().at(-1)[0], 'js');
+});
+
+test('only visible browse labels survive the fold and cleanup removes them', (t) => {
+  const html = `<!doctype html><body style="height:6500px"><script>
+    scrollTo(0, 3800);
+    (${collectViewportLabels})('qaTest');
+    for (const [ref, y] of [['@e1', -3700], ['@c2', 90], ['@e3', innerHeight + 4]]) {
+      const box = document.createElement('div');
+      box.className = '__browse_annotation__';
+      box.style.cssText = 'position:absolute;left:40px;width:120px;height:40px;top:' + y + 'px';
+      box.textContent = ref;
+      document.body.appendChild(box);
+    }
+    queueMicrotask(() => {
+      const labels = () => [...document.querySelectorAll('.__browse_annotation__')];
+      labels().forEach(box => box.remove()); // browse cleans up before returning the snapshot
+      window.qaTest.show();
+      const visible = labels().map(box => [box.textContent, box.getBoundingClientRect().top]);
+      window.qaTest.clear();
+      document.body.textContent = JSON.stringify([visible, labels().length, scrollY]);
+    });
+  </script>`;
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'qa-viewport-'));
+  t.after(() => fs.rmSync(profile, { recursive: true, force: true }));
+  const result = spawnSync(process.env.CHROME_BIN || 'google-chrome', [
+    '--headless', '--disable-gpu', '--no-first-run', '--user-data-dir=' + profile,
+    '--disable-background-networking', '--dump-dom', 'data:text/html,' + encodeURIComponent(html),
+  ], { encoding: 'utf8', timeout: 20000 });
+  if (result.error?.code === 'ENOENT') return t.skip('Set CHROME_BIN to run this browser test');
+  assert.equal(result.status, 0, result.stderr);
+  assert.ok(result.stdout.includes('[[["@c2",90]],0,3800]'), result.stdout);
 });
